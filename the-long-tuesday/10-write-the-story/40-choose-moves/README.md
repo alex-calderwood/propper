@@ -1,1 +1,1 @@
-Give each workout move a reason inside the story, a knee-friendly swap, and narration for during the set.
+Give each lifting move what to do, a knee-friendly swap, and lines to speak during the set.

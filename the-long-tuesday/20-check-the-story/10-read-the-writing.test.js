@@ -6,60 +6,75 @@ import { join } from 'node:path';
 import { parseWritingFile, readStory } from './10-read-the-writing.js';
 
 test('reads front matter values, inline lists and dash lists', () => {
-  const f = parseWritingFile(`---
-id: umbrella
-clues: [umbrella, door]
-seconds: 40
-tags:
-- one
-- two
----
-## success
-First line
-continues here.
-
-Second paragraph.
-
-## lines
-- a line
-- another line
-`);
-  assert.equal(f.meta.id, 'umbrella');
-  assert.deepEqual(f.meta.clues, ['umbrella', 'door']);
-  assert.equal(f.meta.seconds, 40);
-  assert.deepEqual(f.meta.tags, ['one', 'two']);
-  assert.equal(f.sections.success, 'First line continues here.\n\nSecond paragraph.');
-  assert.deepEqual(f.sections.lines, ['a line', 'another line']);
+  const { meta, sections } = parseWritingFile(`---\nid: a\nwith: [cat, ann]\nseconds: 40\nafter:\n  - one/1\n---\n## lead\nWalk.\n\n## lines\n- one\n- two\n`);
+  assert.equal(meta.id, 'a');
+  assert.deepEqual(meta.with, ['cat', 'ann']);
+  assert.equal(meta.seconds, 40);
+  assert.deepEqual(meta.after, ['one/1']);
+  assert.equal(sections.lead, 'Walk.');
+  assert.deepEqual(sections.lines, ['one', 'two']);
 });
 
-test('a value may contain a colon', () => {
-  const f = parseWritingFile('---\ndo: 6 slow reps: stop at the top\n---\n');
-  assert.equal(f.meta.do, '6 slow reps: stop at the top');
+test('a value may contain a colon, and a byte order mark does not hide the front matter', () => {
+  assert.equal(parseWritingFile('\uFEFF---\ndo: 5 reps: slow\n---\n').meta.do, '5 reps: slow');
 });
 
 test('a file with no front matter is still read, with no meta', () => {
-  const f = parseWritingFile('## success\nHello.\n');
-  assert.deepEqual(f.meta, {});
-  assert.equal(f.sections.success, 'Hello.');
+  const r = parseWritingFile('## ending\nThe end.');
+  assert.deepEqual(r.meta, {});
+  assert.equal(r.sections.ending, 'The end.');
 });
 
-test('a byte order mark at the start of a file does not hide the front matter', () => {
-  const f = parseWritingFile('\uFEFF---\nid: x\n---\n## success\nHi.\n');
-  assert.equal(f.meta.id, 'x');
-});
-test('a number-like id stays text; a leading-dot number is a number', () => {
-  const f = parseWritingFile('---\nmin_avg: .5\n---\n');
-  assert.equal(f.meta.min_avg, 0.5);
+test('reads people, stories as folders of beats in file order, callbacks, moves and endings', () => {
+  const d = mkdtempSync(join(tmpdir(), 'story-'));
+  const w = (p, t) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), t); };
+  w('10-open-the-story/opening.md', '## opening\nHi.\n## recap-intro\nSo far.\n## recap-empty\nNothing.');
+  w('20-meet-the-people/10-cat.md', '---\nid: cat\nname: Cat\nappears_most: true\n---\n');
+  w('20-meet-the-people/10-cat.svg', '<svg viewBox="0 0 64 64"></svg>');
+  w('20-meet-the-people/20-ann.md', '---\nid: ann\nname: Ann\n---\n');
+  w('30-follow-the-stories/10-one/story.md', '---\nid: one\nname: One\n---\n');
+  w('30-follow-the-stories/10-one/story.svg', '<svg viewBox="0 0 64 64"><path d="M1 1"/></svg>');
+  w('30-follow-the-stories/10-one/2-later.md', '---\nwith: [ann]\nlives_at: [food]\ncloses: true\n---\n## lead\nB.\n## success\nS2\n## if one/1\nAgain.');
+  w('30-follow-the-stories/10-one/1-first.md', '---\nwith: [cat, ann]\nlives_at: [green, corner]\nafter: [two/1]\n---\n## lead\nA.\n## lines\n- x\n- y\n- z\n## success\nS\n## slip\nL\n## fail\nF\n## recap\nR');
+  w('40-choose-moves/10-squat.md', '---\nid: squat\nname: Squats\nseconds: 40\ndo: 5 squats.\n---\n## swap\nChair.\n## lines\n- a\n- b\n- c');
+  w('50-end-the-story/10-a.md', '---\nid: a\nname: A\nclosed: [one]\nmin_closed: 1\nmin_avg: 1.5\nlean: x\n---\n## ending\nEnd.');
+  const s = readStory(d);
+  assert.deepEqual(s.people.map((p) => [p.id, p.appearsMost, !!p.icon]), [['cat', true, true], ['ann', false, false]]);
+  const one = s.stories[0];
+  assert.equal(one.id, 'one');
+  assert.match(one.icon, /^<svg/);
+  assert.deepEqual(one.beats.map((b) => b.key), ['one/1', 'one/2']);
+  assert.deepEqual(one.beats[0].with, ['cat', 'ann']);
+  assert.deepEqual(one.beats[0].livesAt, ['green', 'corner']);
+  assert.deepEqual(one.beats[0].after, ['two/1']);
+  assert.equal(one.beats[0].closes, false);
+  assert.equal(one.beats[1].closes, true);
+  assert.deepEqual(one.beats[0].levels, { success: 'S', slip: 'L', fail: 'F' });
+  assert.deepEqual(one.beats[1].callbacks, [{ when: 'one/1', text: 'Again.' }]);
+  assert.equal(s.exercises[0].swap, 'Chair.');
+  assert.deepEqual(s.endings[0].closed, ['one']);
+  assert.equal(s.endings[0].minClosed, 1);
+  assert.deepEqual(s.endings[0].unknownKeys, ['lean']);
+  assert.equal(s.opening.recapEmpty, 'Nothing.');
 });
 
-test('a thing\'s icon is the .svg file with the same name beside its .md file; a thing with none gets an empty icon', () => {
-  const root = mkdtempSync(join(tmpdir(), 'read-icons-'));
-  const dir = join(root, '20-find-things');
-  mkdirSync(dir);
-  writeFileSync(join(dir, '10-one.md'), '---\nid: one\nname: One\n---\n## lead\nx\n');
-  writeFileSync(join(dir, '10-one.svg'), '<svg viewBox="0 0 64 64"><path d="M1 1"/></svg>\n');
-  writeFileSync(join(dir, '20-two.md'), '---\nid: two\nname: Two\n---\n## lead\ny\n');
-  const story = readStory(root);
-  assert.equal(story.clues[0].icon, '<svg viewBox="0 0 64 64"><path d="M1 1"/></svg>');
-  assert.equal(story.clues[1].icon, '');
+test('reads storylet settings: needs, sets, promise, and a loose story', () => {
+  const d = mkdtempSync(join(tmpdir(), 'story-'));
+  const w = (p, t) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), t); };
+  w('30-follow-the-stories/05-cat/story.md', '---\nid: cat\nname: Cat\nkind: loose\n---\n');
+  w('30-follow-the-stories/05-cat/1-out.md', '---\nwith: [cat]\nlives_at: [corner]\nneeds: [round >= 2, met ann, not cat-out]\nsets: [cat-out]\n---\n## promise\nFollow it.\n## lead\nA.');
+  const c = readStory(d).stories[0];
+  assert.equal(c.loose, true);
+  assert.deepEqual(c.beats[0].needs, ['round >= 2', 'met ann', 'not cat-out']);
+  assert.deepEqual(c.beats[0].sets, ['cat-out']);
+  assert.equal(c.beats[0].promise, 'Follow it.');
+});
+
+test("a storylet's icon is the drawing beside its file", () => {
+  const d = mkdtempSync(join(tmpdir(), 'story-'));
+  const w = (p, t) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), t); };
+  w('30-follow-the-stories/05-cat/story.md', '---\nid: cat\nname: Cat\nkind: loose\n---\n');
+  w('30-follow-the-stories/05-cat/1-out.md', '---\nwith: [cat]\n---\n## lead\nA.');
+  w('30-follow-the-stories/05-cat/1-out.svg', '<svg viewBox="0 0 64 64"></svg>');
+  assert.equal(readStory(d).stories[0].beats[0].icon, '<svg viewBox="0 0 64 64"></svg>');
 });

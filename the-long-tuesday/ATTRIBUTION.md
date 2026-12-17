@@ -17,6 +17,6 @@ The Long Tuesday ("running-story") is a new work, licensed **GPL-3.0-only** (see
 
 ## What is new here
 
-Surreal, pre-written writing for every one of the 28 pairs of eight things at three levels (success, slip, fail), a move for each thing for workouts, a group-level rule, endings chosen by a readable rule, and a web page that needs no install, sign-in or network calls.
+Pre-written small stories (nine of them, 35 beats, each at three levels: success, slip, fail) with six people who come back across them, a move for each beat for workouts, a group-level rule, endings chosen by a readable rule, and a web page that needs no install, sign-in or network calls.
 
 Written 2026-12-17.

@@ -1,6 +1,7 @@
 // Builds dist/: the page, its scripts and the story, ready to serve as plain files.
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { execSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { readStory } from '../20-check-the-story/10-read-the-writing.js';
 import { findTheGaps } from '../20-check-the-story/20-find-the-gaps.js';
@@ -30,13 +31,20 @@ export function bundle(outDir = join(root, 'dist'), { story = readStory(join(roo
   copyFolder(join(root, '20-check-the-story'), join(outDir, '20-check-the-story'), ['20-find-the-gaps.js']);
   const html = readFileSync(join(root, '40-show-the-game', 'index.html'), 'utf8').replace(/(src|href)="\.\//g, '$1="./40-show-the-game/').replace('{{GAME_NAME}}', GAME_NAME.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])));
   writeFileSync(join(outDir, 'index.html'), html);
+  // The open page asks for this every minute and reloads itself, between legs, when it changes.
+  let sha = 'unknown';
+  try { sha = execSync('git rev-parse --short HEAD', { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { /* no git: the build time alone tells builds apart */ }
+  const builtAt = new Date().toISOString();
+  writeFileSync(join(outDir, 'version.json'), JSON.stringify({ id: `${sha}-${builtAt}`, sha, builtAt }));
   writeFileSync(join(outDir, 'story.json'), JSON.stringify(story));
+  // Always ask the server whether the page, scripts and story changed, so a reload after a deploy gets the new game.
+  writeFileSync(join(outDir, '_headers'), '/*\n  Cache-Control: no-cache\n');
   copyFileSync(join(root, 'LICENSE'), join(outDir, 'LICENSE.txt'));
   copyFileSync(join(root, 'ATTRIBUTION.md'), join(outDir, 'ATTRIBUTION.txt'));
-  return { out: outDir, gaps: r.gaps.length, passages: `${r.pairDone} of ${r.pairTotal}` };
+  return { out: outDir, gaps: r.gaps.length, passages: `${r.passageDone} of ${r.passageTotal}`, stories: r.storyCount, beats: r.beatCount };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const r = bundle();
-  console.log(`Built ${r.out}. Pair passages: ${r.passages}.`);
+  console.log(`Built ${r.out}. ${r.stories} stories, ${r.beats} beats, ${r.passages} passages.`);
 }

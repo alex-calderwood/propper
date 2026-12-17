@@ -4,61 +4,101 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
 import { tinyStory } from '../30-tell-the-story/05-a-tiny-story.fixture.js';
-import { startSession, begin, chooseLead, finishEffort, nextRound, combine } from '../30-tell-the-story/30-play-the-session.js';
+import { startSession, begin, chooseLead, finishEffort, nextRound, finishStory } from '../30-tell-the-story/30-play-the-session.js';
 import { screens } from './50-draw-the-screens.js';
 import { GAME_NAME } from './05-name-the-game.js';
 import { LOCATION_WORDS } from './30-feel-the-pace.js';
 
 const story = tinyStory();
 const base = { story, settings: { pace: 2.2, stretch: 60, source: 'practice', dumbbells: 2, setupPlayers: ['Player 1'] }, tmp: {}, gps: { status: 'idle', speed: null, at: 0 }, saved: null, muted: false, stretchOptions: [20, 60] };
-const two = () => {
-  let s = begin(startSession(story, { mode: 'run' }), story);
-  s = finishEffort(chooseLead(s, s.offer[0]), story, 'success');
-  s = nextRound(s, story);
-  s = finishEffort(chooseLead(s, s.offer[0]), story, 'slip');
+const played = (keys, mode = 'run') => {
+  let s = begin(startSession(story, { mode, players: mode === 'workout' ? ['A'] : [] }), story);
+  keys.forEach((k, i) => { s = finishEffort(chooseLead(s, k), story, ['success', 'slip', 'fail'][i % 3]); if (i < keys.length - 1) s = nextRound(s, story); });
   return s;
 };
 const count = (html, re) => (html.match(re) || []).length;
+const words = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ');
 
-test('"What I have" shows every thing with its icon and its text label', () => {
-  const html = screens.have({ ...base, session: two() });
-  for (const c of story.clues) {
-    assert.ok(html.includes(c.name), `label for ${c.id}`);
-    assert.ok(html.includes(c.icon), `icon for ${c.id}`);
+test('"What I have" shows only the people met, each with icon and name, and the stories started, with how far along', () => {
+  const html = screens.have({ ...base, session: played(['one/1', 'one/2', 'one/3', 'three/1']) });
+  for (const p of story.people) {
+    assert.ok(html.includes(p.name), p.id);
+    assert.ok(html.includes(p.icon), `icon of ${p.id}`);
   }
+  assert.equal(count(html, /data-person=/g), 3);
+  assert.equal(count(html, /data-story=/g), 2);
+  assert.match(html, /data-story="one"[^>]*data-closed="true"/);
+  assert.match(html, /data-story="three"[^>]*data-closed="false"/);
+  assert.ok(html.includes(story.stories[0].icon) && html.includes('One'));
+  assert.match(words(html), /recap one\/3/, 'the last thing that happened with the cat');
 });
 
-test('"What I have" says found (with the level), missing, and which pairs are combined', () => {
-  let s = two();
-  const html0 = screens.have({ ...base, session: s });
-  assert.equal(count(html0, /data-state="found"/g), 2);
-  assert.equal(count(html0, /data-state="missing"/g), 2);
-  assert.match(html0, /found at success/);
-  assert.match(html0, /found at slip/);
-  assert.match(html0, /not found yet/);
-  assert.match(html0, /0 of 6 pairs combined/);
-  const [x, y] = s.found.map((f) => f.clue);
-  s = combine(s, story, x, y);
-  const html1 = screens.have({ ...base, session: s });
-  assert.match(html1, /1 of 6 pairs combined/);
-  assert.equal(count(html1, /data-pair="combined"/g), 1);
-  assert.match(html1, /with .*\bslip\b/);
-});
-
-test('"What I have" opens with no game started and shows everything missing', () => {
+test('"What I have" before anything has happened shows nobody and no pairs', () => {
   const html = screens.have({ ...base, session: null });
-  assert.equal(count(html, /data-state="missing"/g), 4);
-  assert.match(html, /0 of 6 pairs combined/);
+  assert.equal(count(html, /data-person=/g), 0);
+  assert.doesNotMatch(html, /pair|combine/i);
 });
 
-test('the landing screen is the name, a drawing of running, and one button', () => {
+test('the landing screen is the name, a drawing, and one button', () => {
   const html = screens.landing(base);
   assert.equal(count(html, /<h1>/g), 1);
   assert.ok(html.includes(`<h1>${GAME_NAME}</h1>`));
   assert.match(html, /<svg[^>]*viewBox/);
   assert.equal(count(html, /<button/g), 1);
-  assert.match(html, /data-act="enter"/);
-  assert.doesNotMatch(html, /<p>/, 'only the name and the picture');
+  assert.doesNotMatch(html, /<p>/);
+});
+
+// Copy that tells the player what the game is, what is about to happen, or how it works.
+const EXPLAINING = /surreal|written in advance|made up while you play|you earn|find out what|each way leads|each move leads|every pair|combine|what you know so far|the result depends|each round you|hold it well|ease off and|leads to:|is about to/i;
+
+test('no screen explains the game: home, setups, opening, choosing, finding, lifting, the end', () => {
+  const s = played(['one/1']);
+  const w = played(['one/1'], 'workout');
+  const pages = {
+    home: screens.home(base),
+    runSetup: screens.runSetup(base),
+    workoutSetup: screens.workoutSetup(base),
+    opening: screens.opening({ ...base, session: startSession(story, { mode: 'run' }) }),
+    choose: screens.choose({ ...base, session: begin(startSession(story, { mode: 'run' }), story) }),
+    chooseLift: screens.choose({ ...base, session: begin(startSession(story, { mode: 'workout', players: ['A'] }), story) }),
+    found: screens.found({ ...base, session: s }),
+    foundLift: screens.found({ ...base, session: w }),
+    have: screens.have({ ...base, session: s }),
+    recap: screens.recap({ ...base, session: s }),
+    ended: screens.ended({ ...base, session: finishStory(s, story) }),
+  };
+  for (const [name, html] of Object.entries(pages)) assert.doesNotMatch(words(html), EXPLAINING, name);
+  assert.equal(screens.combine, undefined, 'no combining screen');
+});
+
+test('choosing in practice shows the next beat of each story on offer, by its icon, name and lead', () => {
+  const html = screens.choose({ ...base, session: played(['one/1']) && nextRound(played(['one/1']), story) });
+  assert.equal(count(html, /data-act="pick"/g), 3);
+  assert.match(html, /data-beat="one\/2"/);
+  assert.ok(html.includes('lead one/2'));
+  assert.ok(html.includes(story.stories[0].icon));
+});
+
+test('a storylet with its own icon shows that icon on the choice, not its story\'s', () => {
+  const st = JSON.parse(JSON.stringify(story));
+  st.stories[0].beats[1].icon = '<svg viewBox="0 0 64 64"><path d="M9 9"/></svg>';
+  const html = screens.choose({ ...base, story: st, session: nextRound(played(['one/1']), st) });
+  assert.ok(html.includes('<path d="M9 9"/>'));
+});
+
+test('lifting: the choice is the move for that beat, with its lead and the knee-friendly swap', () => {
+  const html = screens.choose({ ...base, session: begin(startSession(story, { mode: 'workout', players: ['A'] }), story) });
+  assert.match(html, /Move [ab]/);
+  assert.ok(html.includes('lead one/1'));
+  assert.match(html, /swap/);
+});
+
+test('a beat found shows the story name, the level, and the text; the last beat of a story says it closed, without explaining', () => {
+  const html = screens.found({ ...base, session: played(['one/1']) });
+  assert.ok(html.includes('One') && html.includes('one/1 success'));
+  assert.doesNotMatch(html, /data-closed/);
+  const end = screens.found({ ...base, session: played(['one/1', 'one/2', 'one/3']) });
+  assert.match(end, /data-closed="true"/);
 });
 
 test('the page title and the header both come from the one name constant', () => {
@@ -77,7 +117,7 @@ test('the name is written in exactly one line of code in the whole project', () 
       const p = join(d, f);
       if (statSync(p).isDirectory()) walk(p);
       else if (/\.(js|html|css|json)$/.test(f) && !/\.test\.js$/.test(f)) {
-        readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (l.includes('Long Tuesday')) hits.push(`${relative(root, p)}:${i + 1}`); });
+        readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (l.includes(GAME_NAME)) hits.push(`${relative(root, p)}:${i + 1}`); });
       }
     }
   };
@@ -99,11 +139,12 @@ test('the run setup offers a "Use my location" button and says what happened in 
 // ---- walking screens ----
 import { newNav, withOptions, withWhere, withHeading, withNowhere, step } from '../35-find-your-way/60-follow-the-walk.js';
 const run = () => begin(startSession(story, { mode: 'run' }), story);
+const opt = (k) => k;
 const here = { lat: 40.7308, lon: -73.9973 };
 const opts = [
-  { thing: 'a', kind: 'green', name: 'Union Square Park', lat: 40.7359, lon: -73.9911, fit: true },
-  { thing: 'b', kind: 'transit', name: '8th Street–New York University', lat: 40.7305, lon: -73.9923, fit: true },
-  { thing: 'c', kind: 'corner', name: '5th Avenue & East 9th Street', lat: 40.7335, lon: -73.9945, fit: false },
+  { thing: 'one/1', kind: 'green', name: 'Union Square Park', lat: 40.7359, lon: -73.9911, fit: true },
+  { thing: 'two/1', kind: 'transit', name: '8th Street–New York University', lat: 40.7305, lon: -73.9923, fit: true },
+  { thing: 'three/1', kind: 'corner', name: '5th Avenue & East 9th Street', lat: 40.7335, lon: -73.9945, fit: false },
 ];
 const walking = (extra = {}) => withWhere(withOptions(step(newNav(), { ...here, t: 0, accuracy: 5 }, { pace: 2 }).nav, opts), { label: 'Washington Square North' });
 
@@ -137,7 +178,7 @@ test('the walking screen credits OpenStreetMap and says so before there is a com
 test('before the first reading, outside the map, and with nothing near each say so plainly and offer practice', () => {
   assert.match(screens.choose({ ...base, session: run(), nav: newNav() }), /Finding you/);
   const out = screens.choose({ ...base, session: run(), nav: withNowhere(newNav(), 'outside') });
-  assert.match(out, /Only New York City/);
+  assert.match(out, /New York City/);
   assert.match(out, /data-act="usePractice"/);
   const empty = screens.choose({ ...base, session: run(), nav: withNowhere(newNav(), 'empty') });
   assert.match(empty, /No places near/);
@@ -157,7 +198,20 @@ test('the look is two tones: black and electric yellow, and nothing else, in the
   assert.doesNotMatch(css, /box-shadow|text-shadow|gradient|opacity|border-radius:\s*[1-9]/);
   const art = readFileSync(join(dir, '45-draw-the-landing.js'), 'utf8');
   assert.doesNotMatch(art, /#[0-9a-f]{3,6}|opacity|rgb/i);
-  for (const f of readdirSync(join(dir, '../10-write-the-story/20-find-things')).filter((x) => x.endsWith('.svg'))) {
-    assert.doesNotMatch(readFileSync(join(dir, '../10-write-the-story/20-find-things', f), 'utf8'), /#[0-9a-f]{3,6}|opacity|rgb/i, f);
-  }
+  const svgs = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? svgs(join(d, f)) : f.endsWith('.svg') ? [join(d, f)] : []));
+  const all = svgs(join(dir, '../10-write-the-story'));
+  assert.ok(all.length >= 12);
+  for (const f of all) assert.doesNotMatch(readFileSync(f, 'utf8'), /#[0-9a-f]{3,6}|opacity|rgb/i, f);
+});
+
+test('goal: shows on the walking screen with a running list, and in What I have', async () => {
+  const { goalBlock } = await import('./50-draw-the-screens.js');
+  const story = { goals: [{ id: 'a', kind: 'green', short: 'the grass', line: 'Grass line.' }, { id: 'b', thing: 'door', short: 'the door', line: 'Door line.' }, { id: 'c', kind: 'water', short: 'the water', line: 'Water line.' }] };
+  const session = { goals: { current: 'c', log: [{ id: 'a', status: 'met', round: 1 }, { id: 'b', status: 'dropped', round: 2 }] } };
+  const html = goalBlock({ session, story });
+  assert.match(html, /Goal<\/span> Water line\./);
+  assert.match(html, /Goals: 1 met, 1 dropped/);
+  assert.match(html, /met: the grass/); assert.match(html, /dropped: the door/);
+  assert.doesNotMatch(goalBlock({ session, story }, { full: true }), /Water line/);
+  assert.equal(goalBlock({ session: { found: [] }, story }), '');
 });

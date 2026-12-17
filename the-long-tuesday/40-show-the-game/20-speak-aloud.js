@@ -17,6 +17,7 @@ export function chunk(text, max = 220) {
 }
 
 export const canSpeak = () => !!synth;
+export const isSpeaking = () => !!synth && (synth.speaking || synth.pending);
 export const isMuted = () => muted;
 export function setMuted(m) { muted = !!m; if (muted) stop(); }
 export function stop() { if (synth) synth.cancel(); }

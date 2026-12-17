@@ -1,4 +1,4 @@
-// Which three real places to offer, and which unfound thing waits at each. The direction you walk is the choice.
+// Which three real places to offer, and which beat waits at each. The direction you walk is the choice.
 import { distanceMeters, bearingDegrees, angleBetween } from './10-measure-the-ground.js';
 
 export const MIN_APART_DEGREES = 60;
@@ -15,7 +15,7 @@ export function candidates(pos, data, { min = 100, max = 700 } = {}) {
   return out.sort((a, b) => a.dist - b.dist || a.name.localeCompare(b.name));
 }
 
-// things: the unfound things, in story order: [{ id, livesAt: [kinds] }]. Same inputs always give the same answer.
+// things: the beats that are next, in story order: [{ id, livesAt: [kinds] }]. Same inputs always give the same answer.
 export function pickTargets(pos, data, things, { count = 3, round = 1 } = {}) {
   if (!things.length) return [];
   let pool = candidates(pos, data);

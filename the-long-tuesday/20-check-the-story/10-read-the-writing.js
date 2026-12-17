@@ -1,7 +1,8 @@
-// Reads the plain-text writing in 10-write-the-story/ into one story object.
+// Reads the plain-text writing in 10-write-the-story/ into one story object: the opening, the people,
+// the small stories (a folder each, one file per beat), the moves and the endings.
 // Files are Markdown with a small front matter block (key: value) and
 // "## section" headings. No dependencies.
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const scalar = (v) => {
@@ -57,32 +58,40 @@ export function parseWritingFile(raw) {
   return { meta, sections };
 }
 
-const FOLDERS = {
+export const FOLDERS = {
   opening: '10-open-the-story',
-  clues: '20-find-things',
-  pairs: '30-combine-things',
-  exercises: '40-choose-moves',
+  people: '20-meet-the-people',
+  stories: '30-follow-the-stories',
+  goals: '35-set-goals',
+  moves: '40-choose-moves',
   endings: '50-end-the-story',
 };
 
 const textFiles = (dir) =>
   existsSync(dir)
-    ? readdirSync(dir).filter((f) => f.endsWith('.md') && !/^(README|_)/i.test(f)).sort()
+    ? readdirSync(dir).filter((f) => f.endsWith('.md') && !/^(README|_)/i.test(f)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    : [];
+const folders = (dir) =>
+  existsSync(dir)
+    ? readdirSync(dir).filter((f) => statSync(join(dir, f)).isDirectory()).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
     : [];
 
-const ENDING_KEYS = ['id', 'name', 'pairs', 'min_pairs', 'min_avg', 'lean'];
-const str = (v) => (typeof v === 'string' ? v : '');
-const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : []);
+const ENDING_KEYS = ['id', 'name', 'closed', 'min_closed', 'min_avg'];
+const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+const list = (v) => (Array.isArray(v) ? v.map(String).filter((x) => x.trim()) : typeof v === 'string' && v.trim() ? [v.trim()] : []);
+const yes = (v) => v === true || v === 'true' || v === 'yes';
 const levelsOf = (s) => ({ success: str(s.success), slip: str(s.slip), fail: str(s.fail) });
 
 export function readStory(root) {
-  const readAll = (folder) =>
-    textFiles(join(root, FOLDERS[folder])).map((f) => ({
-      file: `${FOLDERS[folder]}/${f}`,
-      ...parseWritingFile(readFileSync(join(root, FOLDERS[folder], f), 'utf8')),
-    }));
+  const read = (rel) => ({ file: rel, ...parseWritingFile(readFileSync(join(root, rel), 'utf8')) });
+  const readAll = (folder) => textFiles(join(root, folder)).map((f) => read(`${folder}/${f}`));
+  // An icon is the .svg drawing with the same file name, beside its .md file.
+  const iconOf = (file) => {
+    const p = join(root, file.replace(/\.md$/, '.svg'));
+    return existsSync(p) ? readFileSync(p, 'utf8').trim() : '';
+  };
 
-  const openFile = readAll('opening')[0];
+  const openFile = readAll(FOLDERS.opening)[0];
   const o = openFile ? openFile.sections : {};
   const opening = {
     opening: str(o.opening),
@@ -91,56 +100,79 @@ export function readStory(root) {
     file: openFile ? openFile.file : `${FOLDERS.opening}/opening.md`,
   };
 
-  // A thing's icon is the .svg drawing with the same file name, beside its .md file.
-  const iconOf = (file) => {
-    const p = join(root, file.replace(/\.md$/, '.svg'));
-    return existsSync(p) ? readFileSync(p, 'utf8').trim() : '';
-  };
-
-  const clues = readAll('clues').map((f) => ({
+  const people = readAll(FOLDERS.people).map((f) => ({
     id: str(f.meta.id),
     name: str(f.meta.name),
     icon: iconOf(f.file),
-    livesAt: list(f.meta.lives_at),
-    lead: str(f.sections.lead),
-    lines: list(f.sections.lines),
-    levels: levelsOf(f.sections),
-    recap: str(f.sections.recap),
-    file: f.file,
-  }));
-  const order = clues.map((c) => c.id);
-
-  const pairs = readAll('pairs').map((f) => ({
-    clues: list(f.meta.clues),
-    lean: str(f.meta.lean),
-    levels: levelsOf(f.sections),
-    recap: str(f.sections.recap),
+    appearsMost: yes(f.meta.appears_most),
     file: f.file,
   }));
 
-  const exercises = readAll('exercises').map((f) => ({
+  // A story is a folder: story.md (its id and name), story.svg (its icon), then one file per beat, in file order.
+// A story.md with "kind: loose" holds storylets that each play on their own, whenever what they need holds.
+  const stories = folders(join(root, FOLDERS.stories)).map((dir) => {
+    const base = `${FOLDERS.stories}/${dir}`;
+    const head = existsSync(join(root, base, 'story.md')) ? read(`${base}/story.md`) : { file: `${base}/story.md`, meta: {}, sections: {} };
+    const id = str(head.meta.id);
+    const beats = textFiles(join(root, base)).filter((f) => f !== 'story.md').map((f, i) => {
+      const b = read(`${base}/${f}`);
+      return {
+        n: i + 1,
+        key: `${id}/${i + 1}`,
+        with: list(b.meta.with),
+        livesAt: list(b.meta.lives_at),
+        after: list(b.meta.after),
+        needs: list(b.meta.needs),
+        sets: list(b.meta.sets),
+        promise: str(b.sections.promise),
+        icon: iconOf(b.file),
+        closes: yes(b.meta.closes),
+        lead: str(b.sections.lead),
+        lines: Array.isArray(b.sections.lines) ? b.sections.lines : [],
+        levels: levelsOf(b.sections),
+        recap: str(b.sections.recap),
+        callbacks: Object.keys(b.sections).filter((k) => /^if\s+/.test(k)).map((k) => ({ when: k.replace(/^if\s+/, '').trim(), text: str(b.sections[k]) })),
+        file: b.file,
+      };
+    });
+    return { id, name: str(head.meta.name), loose: str(head.meta.kind) === 'loose', icon: iconOf(head.file), beats, file: head.file };
+  });
+
+  const exercises = readAll(FOLDERS.moves).map((f) => ({
     id: str(f.meta.id),
     name: str(f.meta.name),
-    finds: str(f.meta.finds),
     seconds: typeof f.meta.seconds === 'number' ? f.meta.seconds : 0,
     doText: str(f.meta.do),
-    reason: str(f.sections.reason),
     swap: str(f.sections.swap),
-    lines: list(f.sections.lines),
+    lines: Array.isArray(f.sections.lines) ? f.sections.lines : [],
     file: f.file,
   }));
 
-  const endings = readAll('endings').map((f) => ({
+  const endings = readAll(FOLDERS.endings).map((f) => ({
     id: str(f.meta.id),
     name: str(f.meta.name),
-    pairs: list(f.meta.pairs),
-    minPairs: f.meta.min_pairs === undefined ? 0 : f.meta.min_pairs,
+    closed: list(f.meta.closed),
+    minClosed: f.meta.min_closed === undefined ? 0 : f.meta.min_closed,
     minAvg: f.meta.min_avg === undefined ? 0 : f.meta.min_avg,
     unknownKeys: Object.keys(f.meta).filter((k) => !ENDING_KEYS.includes(k)),
-    lean: str(f.meta.lean) || null,
     text: str(f.sections.ending),
     file: f.file,
   }));
 
-  return { opening, clues, order, pairs, exercises, endings };
+  // A goal points at one story (thing: its id, so the goal is met by reaching any of its beats) or one kind of place.
+  const goals = readAll(FOLDERS.goals).map((f) => ({
+    id: str(f.meta.id),
+    thing: str(f.meta.thing),
+    kind: str(f.meta.kind),
+    short: str(f.meta.short),
+    leg: str(f.meta.leg) || 'plain',
+    line: str(f.sections.line),
+    promise: str(f.sections.promise),
+    payoff: str(f.sections.payoff),
+    success: str(f.sections.success),
+    miss: str(f.sections.miss),
+    file: f.file,
+  }));
+
+  return { opening, people, stories, exercises, endings, goals };
 }

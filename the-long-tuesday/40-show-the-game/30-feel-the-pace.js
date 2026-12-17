@@ -23,14 +23,14 @@ export function inBand(speed, target, ageSeconds) {
 export const INSTANT_MS = 400;
 
 export const LOCATION_WORDS = {
-  asking: 'Waiting for your phone to ask you about location. If a box appears, tap Allow.',
-  granted: 'Location is on. A speed reading appears once you are moving.',
-  declined: "You said no to the location question, or closed it, so this page has no location. Tap Use my location to be asked again, or use practice mode.",
-  blocked: 'Your phone said no before it asked you. Either location is switched off for this browser, or you said no to this site earlier. Nothing is wrong with the game. Here is how to turn it on:',
-  unavailable: 'Your phone could not work out where it is right now. Try again outside with a clear view of the sky, or use practice mode.',
-  timeout: 'Your phone took too long to find you. Try again outside with a clear view of the sky, or use practice mode.',
-  insecure: 'This page is not on a secure connection, so the browser will not offer location. Use practice mode.',
-  unsupported: 'This browser cannot give a location. Use practice mode.',
+  asking: 'If your phone asks, tap Allow.',
+  granted: 'Location on. Speed shows once you move.',
+  declined: 'No location. Tap Use my location to be asked again, or use practice.',
+  blocked: 'Location is off for this browser, or for this site. To turn it on:',
+  unavailable: 'Your phone could not find itself. Try outside, or use practice.',
+  timeout: 'Your phone took too long. Try outside, or use practice.',
+  insecure: 'This page is not secure, so there is no location. Use practice.',
+  unsupported: 'This browser has no location. Use practice.',
 };
 
 const SAFARI_STEPS = [

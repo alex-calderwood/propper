@@ -22,9 +22,10 @@ test('the built story has everything the page needs and nothing from the tests',
   const out = mkdtempSync(join(tmpdir(), 'running-story-'));
   bundle(out);
   const story = JSON.parse(readFileSync(join(out, 'story.json'), 'utf8'));
-  assert.equal(story.clues.length, 8);
-  assert.equal(story.pairs.length, 28);
-  assert.deepEqual(story.order, story.clues.map((c) => c.id));
+  assert.ok(story.stories.length >= 8);
+  assert.ok(story.people.length >= 5);
+  assert.equal(story.pairs, undefined);
+  assert.equal(story.clues, undefined);
   assert.ok(story.endings.length >= 3);
   for (const d of ['30-tell-the-story', '40-show-the-game', '20-check-the-story']) {
     assert.deepEqual(readdirSync(join(out, d)).filter((f) => /\.test\.js$|fixture/.test(f)), []);
@@ -33,7 +34,7 @@ test('the built story has everything the page needs and nothing from the tests',
 
 test('refuses to build a story with missing writing', () => {
   const out = mkdtempSync(join(tmpdir(), 'running-story-'));
-  const broken = { clues: [{ id: 'a' }, { id: 'b' }], pairs: [], exercises: [], endings: [], opening: {}, order: ['a', 'b'] };
+  const broken = { people: [], stories: [{ id: 'a', name: 'A', icon: '', beats: [] }], exercises: [], endings: [], opening: {} };
   assert.throws(() => bundle(out, { story: broken }), /gap/i);
 });
 
@@ -44,6 +45,7 @@ test('the built page has the game name as its title, from the one name constant'
   const html = readFileSync(join(out, 'index.html'), 'utf8');
   assert.ok(html.includes(`<title>${GAME_NAME}</title>`));
   assert.ok(!html.includes('{{'));
+  assert.doesNotMatch(html, /surreal|pre-written|description/i, 'no copy in the page head that explains the game');
   for (const f of ['05-name-the-game.js', '45-draw-the-landing.js']) assert.ok(existsSync(join(out, '40-show-the-game', f)), f);
   assert.ok(existsSync(join(out, '30-tell-the-story', '70-list-what-i-have.js')));
 });
@@ -52,7 +54,7 @@ test('the built story carries every icon', () => {
   const out = mkdtempSync(join(tmpdir(), 'running-story-'));
   bundle(out);
   const story = JSON.parse(readFileSync(join(out, 'story.json'), 'utf8'));
-  assert.ok(story.clues.every((c) => c.icon.startsWith('<svg')));
+  assert.ok([...story.people, ...story.stories].every((c) => c.icon.startsWith('<svg')));
 });
 
 test('the map comes with the build: every tile, the index, and the ODbL notice, as plain files', () => {
@@ -69,4 +71,12 @@ test('the map comes with the build: every tile, the index, and the ODbL notice, 
   for (const f of ['10-measure-the-ground.js', '60-follow-the-walk.js', '30-pick-the-targets.js']) assert.ok(existsSync(join(out, '35-find-your-way', f)), f);
   assert.deepEqual(readdirSync(join(out, '35-find-your-way')).filter((f) => /\.test\.js$/.test(f)), []);
   assert.ok(existsSync(join(out, '40-show-the-game', '70-load-the-map.js')));
+});
+
+test('the build says which version it is, and asks the server to always revalidate', () => {
+  const out = mkdtempSync(join(tmpdir(), 'running-story-'));
+  bundle(out);
+  const v = JSON.parse(readFileSync(join(out, 'version.json'), 'utf8'));
+  assert.ok(v.id && v.builtAt);
+  assert.match(readFileSync(join(out, '_headers'), 'utf8'), /Cache-Control: no-cache/);
 });

@@ -1,1 +1,1 @@
-Open the story with the scene, and the two lines that introduce "what you know so far".
+Open the session with a few plain lines, and the two lines "So far" uses before anything has happened.

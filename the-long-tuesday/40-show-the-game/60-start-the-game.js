@@ -6,7 +6,8 @@ import { makeHold } from '../30-tell-the-story/20-judge-the-hold.js';
 import { planTurns } from '../30-tell-the-story/10-judge-the-group.js';
 import { spreadLines } from '../30-tell-the-story/60-time-the-narration.js';
 import { recap } from '../30-tell-the-story/40-recap-the-story.js';
-import { speak, setMuted, isMuted, stop } from './20-speak-aloud.js';
+import { speak, setMuted, isMuted, stop, isSpeaking } from './20-speak-aloud.js';
+import { makeUpdater, isSafeMoment } from './80-update-itself.js';
 import { inBand, watchSpeed, browserKind } from './30-feel-the-pace.js';
 import { GAME_NAME } from './05-name-the-game.js';
 import { saveGame, loadGame, forgetGame } from './40-keep-the-session.js';
@@ -16,7 +17,8 @@ import { whereAmI, tileKey } from '../35-find-your-way/20-read-the-tiles.js';
 import { pickTargets } from '../35-find-your-way/30-pick-the-targets.js';
 import { sayOptions, sayFound } from '../35-find-your-way/50-say-it-short.js';
 import { formatDistance } from '../35-find-your-way/10-measure-the-ground.js';
-import { turnFor } from './50-draw-the-screens.js';
+import { turnFor, timeLeftText } from './50-draw-the-screens.js';
+import * as G from '../30-tell-the-story/80-keep-the-goals.js';
 
 const app = document.getElementById('app');
 const STRETCHES = [20, 30, 60, 90, 120, 180];
@@ -41,6 +43,14 @@ const map = makeMap();
 const stretchOptions = () => (urlStretch && !STRETCHES.includes(urlStretch) ? [urlStretch, ...STRETCHES] : STRETCHES);
 const walking = () => !!(session && session.mode === 'run' && settings.source === 'gps' && screen === 'choose' && nav);
 const view = () => ({ nav: walking() ? nav : null, canCompass: typeof window.DeviceOrientationEvent !== 'undefined', browser: browserKind(navigator.userAgent), story, session, settings, tmp, gps, saved, muted: isMuted(), stretchOptions: stretchOptions() });
+// Updating: a newer build reloads the page between legs, and the session picks up where it was.
+const RESUME_FLAG = 'running-story-resume';
+const updater = makeUpdater({
+  fetchVersion: async () => (await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' })).json(),
+  safe: () => isSafeMoment({ screen, walkingFix: !!(nav && nav.pos), speaking: isSpeaking(), busy: !!timer }),
+  save: () => { persist(); try { if (session && session.phase !== 'ended') sessionStorage.setItem(RESUME_FLAG, '1'); } catch { /* fine */ } },
+  reload: () => location.reload(),
+});
 const persist = () => saveGame({ settings, muted: isMuted(), mode: session && session.mode, session });
 
 function render() { document.body.classList.toggle('dark', walking()); app.innerHTML = screens[screen](view()); }
@@ -53,19 +63,18 @@ function go(name) {
 }
 function clearTimer() { if (timer) clearInterval(timer); timer = null; if (wake) { try { wake.release(); } catch { /* ignore */ } wake = null; } }
 async function keepAwake() { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch { /* not allowed: fine */ } }
-const nameOf = (id) => story.clues.find((c) => c.id === id).name;
+const nameOf = (key) => S.beatOf(story, key).storyName;
 const setText = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+// Lifting: the beat's lines and the move's lines, taken in turn.
+const weave = (a, b) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter(Boolean);
 const mmss = (s) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
-function speakFound() {
-  speak(session.last.text);
-  speak(recap(session, story).spoken, { queue: true });
-}
+function speakFound() { speak(session.last.text); }
 
 // ---------- effort: run ----------
 function setUpRunEffort() {
-  const c = story.clues.find((x) => x.id === session.current);
-  tmp.effort = { kind: 'run', stretch: settings.stretch, target: settings.pace, hold: makeHold(settings.stretch), easing: false, started: false, inBand: false, last: 0, schedule: spreadLines(settings.stretch, c.lines), spoken: 0, text: '' };
+  const b = S.beatOf(story, session.current);
+  tmp.effort = { kind: 'run', stretch: settings.stretch, target: settings.pace, hold: makeHold(settings.stretch), easing: false, started: false, inBand: false, last: 0, schedule: spreadLines(settings.stretch, b.lines), spoken: 0, text: '' };
 }
 function tickRun() {
   const e = tmp.effort;
@@ -84,7 +93,7 @@ function tickRun() {
 function finishRun() {
   const e = tmp.effort;
   clearTimer();
-  tmp.note = `You held the pace for ${Math.round(e.hold.held)} of ${e.stretch} seconds.`;
+  tmp.note = `${Math.round(e.hold.held)} of ${e.stretch} seconds held`;
   session = S.finishEffort(session, story, e.hold.level);
   persist();
   go('found');
@@ -93,9 +102,10 @@ function finishRun() {
 
 // ---------- effort: workout ----------
 function setUpWorkoutEffort() {
-  const ex = S.exerciseFor(story, session.current);
+  const ex = S.moveFor(story, session.current);
+  const b = S.beatOf(story, session.current);
   tmp.reports = {};
-  tmp.effort = { kind: 'workout', ex, turns: planTurns(session.players, settings.dumbbells), turn: 0, remaining: ex.seconds, started: false, between: false, last: 0, schedule: spreadLines(ex.seconds, ex.lines), spoken: 0, text: '' };
+  tmp.effort = { kind: 'workout', ex, turns: planTurns(session.players, settings.dumbbells), turn: 0, remaining: ex.seconds, started: false, between: false, last: 0, schedule: spreadLines(ex.seconds, weave(b.lines, ex.lines)), spoken: 0, text: '' };
 }
 function tickWorkout() {
   const e = tmp.effort;
@@ -122,7 +132,7 @@ const actions = {
   // The only place the phone's location is first asked for: a tap on "Use my location".
   useLocation() { startGps(); startCompass(); render(); },
   compass() { compassOn = false; startCompass(); },
-  newPlaces() { if (!nav) return; nav = { ...nav, rerolls: nav.rerolls + 1, phase: nav.pos ? 'finding' : nav.phase }; render(); if (nav.pos) loadMapAndPick(); },
+  newPlaces() { if (!nav) return; if (session) session = G.setGoal(session, story, [], { fresh: true }); nav = { ...nav, rerolls: nav.rerolls + 1, phase: nav.pos ? 'finding' : nav.phase }; render(); if (nav.pos) loadMapAndPick(); },
   usePractice() { settings.source = 'practice'; endGps(); nav = null; persist(); render(); },
   mute() { setMuted(!isMuted()); persist(); render(); },
   runSetup() { go('runSetup'); },
@@ -151,10 +161,10 @@ const actions = {
   removeSetupPlayer(el) { settings.setupPlayers.splice(Number(el.dataset.i), 1); persist(); render(); },
   begin() { session = S.begin(session, story); persist(); go('choose'); },
   pick(el) {
-    const id = el.dataset.clue;
-    session = S.chooseLead(session, id);
-    if (session.mode === 'run') { setUpRunEffort(); speak(story.clues.find((c) => c.id === id).lead); }
-    else { setUpWorkoutEffort(); speak(`${tmp.effort.ex.name}. ${tmp.effort.ex.reason}`); }
+    const key = el.dataset.beat;
+    session = S.chooseLead(session, key);
+    if (session.mode === 'run') { setUpRunEffort(); speak(S.beatOf(story, key).lead); }
+    else { setUpWorkoutEffort(); speak(`${tmp.effort.ex.name}. ${S.beatOf(story, key).lead}`); }
     go('effort');
   },
   backToChoose() { stop(); session = S.chooseAgain(session); go('choose'); },
@@ -179,35 +189,15 @@ const actions = {
     const levels = session.players.map((p) => tmp.reports[p.id]);
     const level = groupLevel(levels);
     const count = (l) => levels.filter((x) => x === l).length;
-    tmp.note = `Group level: ${level} (${count('success')} success, ${count('slip')} slip, ${count('fail')} fail).`;
+    tmp.note = `${count('success')} success, ${count('slip')} slip, ${count('fail')} fail`;
     session = S.finishEffort(session, story, level);
     persist(); go('found'); speakFound();
   },
   next() { session = S.nextRound(session, story); tmp.note = ''; persist(); go('choose'); },
-  finish() { stop(); session = S.finishStory(session, story); persist(); go('ended'); speak(`${session.ending.name}. ${session.ending.text}`); },
+  finish() { stop(); session = S.finishStory(G.dropGoal(session, story), story); persist(); go('ended'); speak(session.ending.text); },
   again() { stop(); endGps(); nav = null; forgetGame(); session = null; saved = null; persist(); go('home'); },
-  openCombine() { tmp.pick = []; tmp.shown = null; tmp.backTo = screen; go('combine'); },
-  toggle(el) {
-    const id = el.dataset.clue;
-    tmp.pick = tmp.pick.includes(id) ? tmp.pick.filter((x) => x !== id) : [...tmp.pick, id].slice(-2);
-    render();
-  },
-  doCombine() {
-    const [a, b] = tmp.pick;
-    session = S.combine(session, story, a, b);
-    const l = session.lastPair;
-    tmp.shown = { title: `${nameOf(l.clues[0])} with ${nameOf(l.clues[1])}`, level: l.level, text: l.text };
-    tmp.pick = []; persist(); render(); speak(l.text);
-  },
-  replay(el) {
-    const c = session.combined.find((x) => x.key === el.dataset.key);
-    const p = S.pairFor(story, c.a, c.b);
-    tmp.shown = { title: `${nameOf(c.a)} with ${nameOf(c.b)}`, level: c.level, text: p.levels[c.level] };
-    render(); speak(tmp.shown.text); window.scrollTo(0, 0);
-  },
-  backFromCombine() { stop(); go(session.phase === 'found' ? 'found' : 'choose'); },
-  recap() { if (screen === 'recap') return; tmp.recapBack = screen; go('recap'); speak(recap(session, story).spoken); },
-  speakRecap() { speak(recap(session || { found: [], combined: [] }, story).spoken); },
+  recap() { if (screen === 'recap') return; tmp.recapBack = screen; go('recap'); speak(recap(session || { done: [] }, story).spoken); },
+  speakRecap() { speak(recap(session || { done: [] }, story).spoken); },
   backFromRecap() { stop(); go(tmp.recapBack || 'home'); },
 };
 
@@ -245,7 +235,9 @@ function startGps() {
 function endGps() { if (stopGps) stopGps(); stopGps = null; gps = { status: 'idle', speed: null, at: 0 }; }
 
 // ---------- choosing by walking ----------
-const unfoundThings = () => story.clues.filter((c) => !session.found.some((f) => f.clue === c.id)).map((c) => ({ id: c.id, livesAt: c.livesAt || [] }));
+// What waits at the places you are shown: the same three beats practice would offer (started stories first),
+// with the kinds of place each happens at.
+const nextBeats = () => S.offerFor(session, story).map((key) => ({ id: key, livesAt: S.beatOf(story, key).livesAt || [] }));
 
 async function loadMapAndPick() {
   const round = nav.round;
@@ -255,12 +247,19 @@ async function loadMapAndPick() {
   mapData = data; navCell = tileKey(lat, lon);
   if (!covered) nav = withNowhere(nav, 'outside');
   else {
-    const options = pickTargets(nav.pos, data, unfoundThings(), { round: session.round + nav.rerolls });
+    const options = pickTargets(nav.pos, data, nextBeats(), { round: session.round + nav.rerolls });
     if (!options.length) nav = withNowhere(nav, 'empty');
     else {
       nav = withOptions(nav, options);
       session = S.setOffer(session, story, options.map((o) => o.thing));
-      speak(sayOptions(nav.options));
+      session = G.setGoal(session, story, nav.options, { pace: settings.pace });
+      persist();
+      const goal = G.currentGoal(session, story);
+      if (goal) speak(goal.line);
+      const promises = G.listGoals(session, story).promises;
+      const promiseOf = (o) => promises[o.thing] || S.beatOf(story, o.thing).promise;
+      const words = nav.options.filter(promiseOf).map((o) => `${promiseOf(o)} ${o.name}.`).join(' ');
+      speak(words || sayOptions(nav.options), goal ? { queue: true } : undefined);
     }
   }
   if (nav.pos) nav = withWhere(nav, whereAmI(nav.pos, data));
@@ -285,10 +284,12 @@ function onFix(c) {
 
 function arrive(option, level) {
   const name = nameOf(option.thing);
-  session = S.finishEffort(S.chooseLead(session, option.thing), story, level);
-  tmp.note = `You got to ${option.name}. Your pace: ${level}.`;
+  session = S.finishEffort(S.chooseLead(session, option.thing), story, level, { place: option.kind });
+  session = G.resolveGoal(session, story, option);
+  tmp.note = option.name;
   persist(); go('found');
-  speak(sayFound(name, session.last.text));
+  const payoff = G.listGoals(session, story).payoff;
+  if (payoff) { speak(payoff); speak(sayFound(name, session.last.text), { queue: true }); } else speak(sayFound(name, session.last.text));
 }
 
 // Updates the numbers and arrows in place, so the screen is live without being redrawn.
@@ -324,12 +325,7 @@ function startCompass() {
   else attach();
 }
 
-// A save from an older build of the story is dropped if it names things that no longer exist.
-function savedFitsStory(s) {
-  const ids = new Set(story.clues.map((c) => c.id));
-  const ok = (id) => ids.has(id);
-  return [...s.found.map((f) => f.clue), ...s.combined.flatMap((c) => [c.a, c.b]), ...s.offer, ...(s.current ? [s.current] : [])].every(ok);
-}
+// A save from an older build of the story is dropped if it names beats that no longer exist.
 
 async function boot() {
   try {
@@ -343,9 +339,21 @@ async function boot() {
   if (g) {
     if (g.settings) settings = { ...settings, ...g.settings };
     if (typeof g.muted === 'boolean') setMuted(g.muted);
-    if (g.session && g.session.phase !== 'ended' && savedFitsStory(g.session)) saved = g;
+    // A game saved by any earlier build carries on: S.upgradeSave fills new keys and lets go of what no longer exists.
+    const up = g.session && g.session.phase !== 'ended' ? S.upgradeSave(g.session, story) : null;
+    if (up) saved = { ...g, session: up };
   }
   if (urlStretch) settings.stretch = urlStretch;
   render();
+  await updater.start();
+  setInterval(() => updater.check(), 60000);
+  setInterval(() => updater.tryReload(), 4000); // a waiting update lands as soon as a leg is over and the voice has finished
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updater.check(); });
+  // Back from an update reload: carry on at the screen you were on, without asking.
+  let back = false;
+  try { back = sessionStorage.getItem(RESUME_FLAG) === '1'; sessionStorage.removeItem(RESUME_FLAG); } catch { /* fine */ }
+  if (back && saved) actions.resume();
 }
 boot();
+// The countdown on a timed walk.
+setInterval(() => { if (walking() && G.secondsLeft(session) != null) setText('goal-time', timeLeftText(G.secondsLeft(session))); }, 1000);

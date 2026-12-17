@@ -1,43 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tinyStory } from './05-a-tiny-story.fixture.js';
-import { startSession, begin, chooseLead, finishEffort, combine, nextRound } from './30-play-the-session.js';
-import { recap } from './40-recap-the-story.js';
+import * as S from './30-play-the-session.js';
+import { recap, SPOKEN_LINES } from './40-recap-the-story.js';
 
 const story = tinyStory();
-const findAt = (s, id, lv) => {
-  s = s.phase === 'found' ? nextRound(s, story) : s;
-  return finishEffort(chooseLead(s, id), story, lv);
-};
 
-test('with nothing found, the recap says so', () => {
-  const s = begin(startSession(story, { mode: 'run' }), story);
-  const r = recap(s, story);
+test('with nothing done, the recap is the empty line', () => {
+  const r = recap(S.begin(S.startSession(story, { mode: 'run' }), story), story);
   assert.deepEqual(r.lines, []);
-  assert.equal(r.intro, 'Nothing yet.');
+  assert.equal(r.spoken, 'Nothing yet.');
 });
 
-test('the recap lists what you have found, in order, then what you have combined', () => {
-  let s = begin(startSession(story, { mode: 'run' }), story);
-  const [x, y] = s.offer;
-  s = findAt(s, x, 'success');
-  s = findAt(s, y, 'slip');
-  s = combine(s, story, x, y);
+test('the recap is the recap line of each beat, in the order played, and the spoken one is capped', () => {
+  let s = S.begin(S.startSession(story, { mode: 'run' }), story);
+  const order = ['one/1', 'three/1', 'one/2', 'three/2', 'one/3', 'three/3', 'two/1', 'two/2'];
+  for (const k of order) s = S.nextRound(S.finishEffort(S.chooseLead(s, k), story, 'slip'), story);
   const r = recap(s, story);
-  assert.equal(r.intro, 'So far:');
-  assert.equal(r.lines.length, 3);
-  assert.equal(r.lines[0], `recap of ${x}`);
-  assert.equal(r.lines[1], `recap of ${y}`);
-  assert.match(r.lines[2], /^recap of [a-d]\+[a-d]$/);
-  assert.ok(r.spoken.startsWith('So far:'));
-});
-
-test('the spoken recap is capped so it stays short', () => {
-  let s = begin(startSession(story, { mode: 'run' }), story);
-  for (const id of story.order) s = findAt(s, id, 'success');
-  for (const [p, q] of [['a', 'b'], ['a', 'c'], ['a', 'd'], ['b', 'c'], ['b', 'd'], ['c', 'd']]) s = combine(s, story, p, q);
-  const r = recap(s, story);
-  assert.equal(r.lines.length, 10);
-  const spokenLines = r.spoken.split('\n').length - 1;
-  assert.ok(spokenLines <= 6, `spoke ${spokenLines} lines`);
+  assert.deepEqual(r.lines, order.map((k) => `recap ${k}`));
+  assert.equal(r.spoken.split('\n').length, SPOKEN_LINES + 1);
 });
